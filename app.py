@@ -1,84 +1,66 @@
-import joblib
-import pandas as pd
 import streamlit as st
+import joblib
+import numpy as np
 
-TITULO = "MARS · Alerta Temprana de Deserción"
-DESCRIPCION = "Ingrese los datos iniciales del estudiante para calcular el riesgo de abandono."
-RESULTADO = "Probabilidad de abandono académico"
-SI_SUPERA = "Asignar tutoría preventiva y seguimiento"
-NO_SUPERA = "Riesgo bajo · Seguimiento regular"
+# Configuración básica de la página
+st.set_page_config(page_title="MARS · Modelo Predictivo", page_icon="🚀", layout="centered")
 
-ETIQUETAS = {
-    "Tuition fees up to date": "¿Tiene la matrícula al día? (1 = Sí, 0 = No)",
-    "Debtor": "¿Es deudor? (1 = Sí, 0 = No)",
-    "Scholarship holder": "¿Tiene beca? (1 = Sí, 0 = No)",
-    "Previous qualification (grade)": "Calificación previa de ingreso",
-    "Admission grade": "Nota de admisión",
-    "Age at enrollment": "Edad al matricularse",
-    "Course": "Código de carrera"
-}
+st.title("🎓 Predicción de Riesgo de Deserción · MARS")
+st.write("Complete los datos del estudiante (notas en escala vigesimal de **0 a 20**):")
 
-OPCIONES = {
-    "Tuition fees up to date": {1: "Sí", 0: "No"},
-    "Debtor": {1: "Sí", 0: "No"},
-    "Scholarship holder": {1: "Sí", 0: "No"}
-}
-
-GRUPOS = {}
-AVISO = "MARS · Modelo de apoyo preventivo con datos públicos. La decisión final de tutoría la toma un coordinador académico."
-
-st.set_page_config(page_title=TITULO)
-
+# 1. CARGAR EL MODELO ENTRENADO
+# ⚠️ Verifica que este nombre coincida con el archivo .pkl de tu repositorio en GitHub
 @st.cache_resource
-def cargar_paquete():
-    return joblib.load("modelo.joblib")
+def cargar_modelo():
+    return joblib.load("modelo.pkl")
 
-paquete = cargar_paquete()
-modelo = paquete["modelo"]
-TIPO = paquete.get("tipo", "clasificacion")
-COLUMNAS = paquete["columnas"]
-PISTAS = paquete.get("pistas", COLUMNAS)
-CAMPOS = paquete.get("campos", {})
+try:
+    modelo = cargar_modelo()
+except Exception as e:
+    st.error(f"No se pudo cargar el archivo del modelo: {e}")
+    st.stop()
 
-st.title(TITULO)
-st.write(DESCRIPCION)
+# 2. FORMULARIO DE ENTRADA (ESCALA 0 - 20)
+matricula_dia = st.selectbox("¿Tiene la matrícula al día? (1 = Sí, 0 = No)", options=["No", "Sí"])
+es_deudor = st.selectbox("¿Es deudor? (1 = Sí, 0 = No)", options=["No", "Sí"])
+tiene_beca = st.selectbox("¿Tiene beca? (1 = Sí, 0 = No)", options=["No", "Sí"])
 
-with st.form("caso"):
-    valores = {}
-    for pista in PISTAS:
-        campo = CAMPOS.get(pista, {"tipo": "numero"})
-        texto = ETIQUETAS.get(pista, pista.replace("_", " ").capitalize())
+# Campos adaptados a escala 0 - 20
+calificacion_20 = st.number_input("Calificación previa (0 - 20)", min_value=0.0, max_value=20.0, value=14.0, step=0.5)
+nota_admision_20 = st.number_input("Nota de admisión (0 - 20)", min_value=0.0, max_value=20.0, value=13.0, step=0.5)
 
-        if campo["tipo"] == "opciones":
-            valores[pista] = st.selectbox(texto, campo["opciones"],
-                                          format_func=lambda v, p=pista: str(OPCIONES.get(p, {}).get(v, v)))
-        elif campo.get("entero", True):
-            valores[pista] = st.number_input(texto, min_value=int(campo.get("min", 0)),
-                                             max_value=int(campo.get("max", 10**9)),
-                                             value=int(campo.get("valor", campo.get("min", 0))), step=1)
-        else:
-            valores[pista] = st.number_input(texto, min_value=float(campo["min"]),
-                                             max_value=float(campo["max"]), value=float(campo["valor"]))
+edad = st.number_input("Edad al matricularse", min_value=15, max_value=70, value=20, step=1)
+codigo_carrera = st.number_input("Código de carrera", min_value=1, max_value=99999, value=9238, step=1)
 
-    enviar = st.form_submit_button("Calcular")
+# 3. BOTÓN DE CÁLCULO Y PREDICCIÓN
+if st.button("Calcular"):
+    # Convertir respuestas Sí/No a 1 y 0
+    val_matricula = 1 if matricula_dia == "Sí" else 0
+    val_deudor = 1 if es_deudor == "Sí" else 0
+    val_beca = 1 if tiene_beca == "Sí" else 0
 
-if enviar:
-    caso = pd.get_dummies(pd.DataFrame([valores]), dtype=int)
-    caso = caso.reindex(columns=COLUMNAS, fill_value=0)
+    # Convertir notas de escala 0-20 a la escala original del modelo (95.0 - 190.0)
+    calificacion_modelo = 95.0 + (calificacion_20 / 20.0) * 95.0
+    admision_modelo = 95.0 + (nota_admision_20 / 20.0) * 95.0
 
-    if TIPO == "clasificacion":
-        UMBRAL = paquete["umbral"]
-        p = float(modelo.predict_proba(caso)[0, 1])
-        st.metric(RESULTADO, f"{p:.0%}")
-        if p > UMBRAL:
-            st.warning(f"{SI_SUPERA} (supera el umbral de {UMBRAL:.0%}).")
-        else:
-            st.success(f"{NO_SUPERA} (no supera el umbral de {UMBRAL:.0%}).")
-    elif TIPO == "regresion":
-        valor = float(modelo.predict(caso)[0])
-        st.metric(RESULTADO, f"{valor:,.2f}")
+    # Orden de las 7 variables igual al formulario
+    datos_entrada = np.array([[
+        val_matricula,
+        val_deudor,
+        val_beca,
+        calificacion_modelo,
+        admision_modelo,
+        edad,
+        codigo_carrera
+    ]])
+
+    # Realizar predicción
+    prediccion = modelo.predict(datos_entrada)[0]
+
+    # Mostrar resultado
+    st.markdown("---")
+    if prediccion == 1:
+        st.error("⚠️ **Riesgo Alto de Deserción:** Se recomienda derivar al estudiante a tutoría preventiva inmediata.")
     else:
-        grupo = int(modelo.predict(caso)[0])
-        st.metric(RESULTADO, GRUPOS.get(grupo, f"Grupo {grupo}"))
+        st.success("✅ **Riesgo Bajo de Deserción:** El estudiante presenta indicadores estables de permanencia.")
 
-    st.caption(AVISO)
